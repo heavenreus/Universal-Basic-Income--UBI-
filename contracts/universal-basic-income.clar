@@ -1,0 +1,403 @@
+(define-constant contract-owner tx-sender)
+(define-constant err-owner-only (err u100))
+(define-constant err-not-registered (err u101))
+(define-constant err-already-registered (err u102))
+(define-constant err-insufficient-funds (err u103))
+(define-constant err-invalid-amount (err u104))
+(define-constant err-payment-not-due (err u105))
+(define-constant err-contract-paused (err u106))
+(define-constant err-max-recipients-reached (err u107))
+(define-constant err-no-stake-found (err u108))
+(define-constant err-insufficient-stake (err u109))
+(define-constant err-stake-not-mature (err u110))
+
+(define-data-var contract-paused bool false)
+(define-data-var payment-amount uint u1000000)
+(define-data-var payment-interval uint u2016)
+(define-data-var max-recipients uint u10000)
+(define-data-var total-recipients uint u0)
+(define-data-var last-global-payment uint u0)
+(define-data-var stake-yield-rate uint u500)
+(define-data-var min-stake-duration uint u1008)
+(define-data-var total-staked uint u0)
+
+(define-map recipients 
+  principal 
+  {
+    registered-at: uint,
+    last-payment: uint,
+    total-received: uint,
+    active: bool
+  })
+
+(define-map payment-history
+  {recipient: principal, payment-id: uint}
+  {
+    amount: uint,
+    timestamp: uint,
+    stacks-block-height: uint
+  })
+
+(define-map stakes
+  principal
+  {
+    amount: uint,
+    start-block: uint,
+    last-claim: uint,
+    total-yield: uint
+  })
+
+(define-data-var next-payment-id uint u1)
+
+(define-fungible-token ubi-token)
+
+(define-read-only (get-contract-info)
+  {
+    owner: contract-owner,
+    paused: (var-get contract-paused),
+    payment-amount: (var-get payment-amount),
+    payment-interval: (var-get payment-interval),
+    max-recipients: (var-get max-recipients),
+    total-recipients: (var-get total-recipients),
+    last-global-payment: (var-get last-global-payment),
+    current-block: stacks-block-height
+  })
+
+(define-read-only (get-recipient-info (recipient principal))
+  (map-get? recipients recipient))
+
+(define-read-only (get-payment-history (recipient principal) (payment-id uint))
+  (map-get? payment-history {recipient: recipient, payment-id: payment-id}))
+
+(define-read-only (is-payment-due (recipient principal))
+  (match (map-get? recipients recipient)
+    recipient-data
+    (let ((last-payment (get last-payment recipient-data))
+          (current-block stacks-block-height)
+          (interval (var-get payment-interval)))
+      (>= (- current-block last-payment) interval))
+    false))
+
+(define-read-only (get-next-payment-block (recipient principal))
+  (match (map-get? recipients recipient)
+    recipient-data
+    (let ((last-payment (get last-payment recipient-data))
+          (interval (var-get payment-interval)))
+      (some (+ last-payment interval)))
+    none))
+
+(define-read-only (calculate-total-supply)
+  (let ((recipients-count (var-get total-recipients))
+        (payment-amt (var-get payment-amount)))
+    (* recipients-count payment-amt)))
+
+(define-read-only (get-stake-info (staker principal))
+  (map-get? stakes staker))
+
+(define-read-only (calculate-yield (staker principal))
+  (match (map-get? stakes staker)
+    stake-data
+    (let ((staked-amount (get amount stake-data))
+          (start-block (get start-block stake-data))
+          (last-claim (get last-claim stake-data))
+          (current-block stacks-block-height)
+          (yield-rate (var-get stake-yield-rate))
+          (blocks-since-claim (- current-block last-claim)))
+      (if (> blocks-since-claim u0)
+        (/ (* staked-amount yield-rate blocks-since-claim) u10000000)
+        u0))
+    u0))
+
+(define-read-only (get-staking-stats)
+  {
+    total-staked: (var-get total-staked),
+    yield-rate: (var-get stake-yield-rate),
+    min-duration: (var-get min-stake-duration)
+  })
+
+(define-public (register-recipient)
+  (let ((sender tx-sender)
+        (current-recipients (var-get total-recipients))
+        (max-allowed (var-get max-recipients)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (is-none (map-get? recipients sender)) err-already-registered)
+    (asserts! (< current-recipients max-allowed) err-max-recipients-reached)
+    
+    (map-set recipients sender {
+      registered-at: stacks-block-height,
+      last-payment: u0,
+      total-received: u0,
+      active: true
+    })
+    
+    (var-set total-recipients (+ current-recipients u1))
+    (ok true)))
+
+(define-public (claim-payment)
+  (let ((sender tx-sender)
+        (payment-amt (var-get payment-amount))
+        (payment-id (var-get next-payment-id)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (> payment-amt u0) err-invalid-amount)
+    
+    (match (map-get? recipients sender)
+      recipient-data
+      (let ((is-active (get active recipient-data))
+            (last-payment (get last-payment recipient-data))
+            (total-received (get total-received recipient-data)))
+        (asserts! is-active err-not-registered)
+        (asserts! (is-payment-due sender) err-payment-not-due)
+        
+        (try! (ft-mint? ubi-token payment-amt sender))
+        
+        (map-set recipients sender {
+          registered-at: (get registered-at recipient-data),
+          last-payment: stacks-block-height,
+          total-received: (+ total-received payment-amt),
+          active: true
+        })
+        
+        (map-set payment-history {recipient: sender, payment-id: payment-id} {
+          amount: payment-amt,
+          timestamp: stacks-block-height,
+          stacks-block-height: stacks-block-height
+        })
+        
+        (var-set next-payment-id (+ payment-id u1))
+        (var-set last-global-payment stacks-block-height)
+        (ok payment-amt))
+      err-not-registered)))
+
+(define-public (batch-distribute (recipients-list (list 100 principal)))
+  (let ((payment-amt (var-get payment-amount)))
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (> payment-amt u0) err-invalid-amount)
+    
+    (fold distribute-to-recipient recipients-list (ok u0))))
+
+(define-private (distribute-to-recipient (recipient principal) (previous-result (response uint uint)))
+  (match previous-result
+    success-value
+    (match (map-get? recipients recipient)
+      recipient-data
+      (let ((is-active (get active recipient-data))
+            (payment-amt (var-get payment-amount))
+            (payment-id (var-get next-payment-id))
+            (total-received (get total-received recipient-data)))
+        (if (and is-active (is-payment-due recipient))
+          (begin
+            (try! (ft-mint? ubi-token payment-amt recipient))
+            
+            (map-set recipients recipient {
+              registered-at: (get registered-at recipient-data),
+              last-payment: stacks-block-height,
+              total-received: (+ total-received payment-amt),
+              active: true
+            })
+            
+            (map-set payment-history {recipient: recipient, payment-id: payment-id} {
+              amount: payment-amt,
+              timestamp: stacks-block-height,
+              stacks-block-height: stacks-block-height
+            })
+            
+            (var-set next-payment-id (+ payment-id u1))
+            (ok (+ success-value payment-amt)))
+          (ok success-value)))
+      (ok success-value))
+    error-value
+    (err error-value)))
+
+(define-public (deactivate-recipient (recipient principal))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    
+    (match (map-get? recipients recipient)
+      recipient-data
+      (begin
+        (map-set recipients recipient {
+          registered-at: (get registered-at recipient-data),
+          last-payment: (get last-payment recipient-data),
+          total-received: (get total-received recipient-data),
+          active: false
+        })
+        (ok true))
+      err-not-registered)))
+
+(define-public (reactivate-recipient (recipient principal))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    
+    (match (map-get? recipients recipient)
+      recipient-data
+      (begin
+        (map-set recipients recipient {
+          registered-at: (get registered-at recipient-data),
+          last-payment: (get last-payment recipient-data),
+          total-received: (get total-received recipient-data),
+          active: true
+        })
+        (ok true))
+      err-not-registered)))
+
+(define-public (set-payment-amount (new-amount uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> new-amount u0) err-invalid-amount)
+    (var-set payment-amount new-amount)
+    (ok true)))
+
+(define-public (set-payment-interval (new-interval uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> new-interval u0) err-invalid-amount)
+    (var-set payment-interval new-interval)
+    (ok true)))
+
+(define-public (set-max-recipients (new-max uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> new-max u0) err-invalid-amount)
+    (var-set max-recipients new-max)
+    (ok true)))
+
+(define-public (pause-contract)
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (var-set contract-paused true)
+    (ok true)))
+
+(define-public (unpause-contract)
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (var-set contract-paused false)
+    (ok true)))
+
+(define-public (emergency-withdraw (amount uint) (recipient principal))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> amount u0) err-invalid-amount)
+    (try! (ft-mint? ubi-token amount recipient))
+    (ok true)))
+
+(define-read-only (get-balance (account principal))
+  (ft-get-balance ubi-token account))
+
+(define-read-only (get-total-supply)
+  (ft-get-supply ubi-token))
+
+(define-public (stake-tokens (amount uint))
+  (let ((sender tx-sender)
+        (current-balance (ft-get-balance ubi-token sender))
+        (current-block stacks-block-height)
+        (current-total-staked (var-get total-staked)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (> amount u0) err-invalid-amount)
+    (asserts! (>= current-balance amount) err-insufficient-funds)
+    
+    (match (map-get? stakes sender)
+      existing-stake
+      (let ((current-amount (get amount existing-stake))
+            (start-block (get start-block existing-stake))
+            (last-claim (get last-claim existing-stake))
+            (total-yield (get total-yield existing-stake)))
+        (try! (ft-burn? ubi-token amount sender))
+        (map-set stakes sender {
+          amount: (+ current-amount amount),
+          start-block: start-block,
+          last-claim: last-claim,
+          total-yield: total-yield
+        })
+        (var-set total-staked (+ current-total-staked amount))
+        (ok true))
+      (begin
+        (try! (ft-burn? ubi-token amount sender))
+        (map-set stakes sender {
+          amount: amount,
+          start-block: current-block,
+          last-claim: current-block,
+          total-yield: u0
+        })
+        (var-set total-staked (+ current-total-staked amount))
+        (ok true)))))
+
+(define-public (claim-staking-yield)
+  (let ((sender tx-sender)
+        (current-block stacks-block-height))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    
+    (match (map-get? stakes sender)
+      stake-data
+      (let ((yield-amount (calculate-yield sender))
+            (staked-amount (get amount stake-data))
+            (start-block (get start-block stake-data))
+            (total-yield (get total-yield stake-data)))
+        (asserts! (> yield-amount u0) err-invalid-amount)
+        
+        (try! (ft-mint? ubi-token yield-amount sender))
+        (map-set stakes sender {
+          amount: staked-amount,
+          start-block: start-block,
+          last-claim: current-block,
+          total-yield: (+ total-yield yield-amount)
+        })
+        (ok yield-amount))
+      err-no-stake-found)))
+
+(define-public (unstake-tokens (amount uint))
+  (let ((sender tx-sender)
+        (current-block stacks-block-height)
+        (min-duration (var-get min-stake-duration))
+        (current-total-staked (var-get total-staked)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (> amount u0) err-invalid-amount)
+    
+    (match (map-get? stakes sender)
+      stake-data
+      (let ((staked-amount (get amount stake-data))
+            (start-block (get start-block stake-data))
+            (last-claim (get last-claim stake-data))
+            (total-yield (get total-yield stake-data))
+            (blocks-staked (- current-block start-block)))
+        (asserts! (>= staked-amount amount) err-insufficient-stake)
+        (asserts! (>= blocks-staked min-duration) err-stake-not-mature)
+        
+        (let ((yield-amount (calculate-yield sender)))
+          (if (> yield-amount u0)
+            (try! (ft-mint? ubi-token yield-amount sender))
+            true)
+          
+          (try! (ft-mint? ubi-token amount sender))
+          
+          (if (is-eq staked-amount amount)
+            (map-delete stakes sender)
+            (map-set stakes sender {
+              amount: (- staked-amount amount),
+              start-block: start-block,
+              last-claim: current-block,
+              total-yield: (+ total-yield yield-amount)
+            }))
+          
+          (var-set total-staked (- current-total-staked amount))
+          (ok (+ amount yield-amount))))
+      err-no-stake-found)))
+
+(define-public (set-stake-yield-rate (new-rate uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> new-rate u0) err-invalid-amount)
+    (var-set stake-yield-rate new-rate)
+    (ok true)))
+
+(define-public (set-min-stake-duration (new-duration uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> new-duration u0) err-invalid-amount)
+    (var-set min-stake-duration new-duration)
+    (ok true)))
+
+(define-public (transfer (amount uint) (sender principal) (recipient principal) (memo (optional (buff 34))))
+  (begin
+    (asserts! (is-eq tx-sender sender) err-owner-only)
+    (ft-transfer? ubi-token amount sender recipient)))
