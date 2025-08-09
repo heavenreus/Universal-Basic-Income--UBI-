@@ -12,6 +12,8 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - 👑 **Admin Controls**: Owner can manage payment parameters and recipients
 - 📊 **Payment Tracking**: Complete history of all distributions
 - ⚙️ **Configurable Settings**: Adjustable payment amounts, intervals, and limits
+- 🔒 **Token Staking**: Stake UBI tokens to earn additional yield rewards
+- 💰 **Yield Generation**: Configurable staking rewards with time-locked benefits
 - 🛡️ **Security Features**: Pause functionality and access controls
 
 ## 🎯 Core Functions
@@ -22,6 +24,9 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - `claim-payment` - Claim your scheduled payment when due
 - `get-recipient-info` - Check your registration status and payment history
 - `is-payment-due` - Verify if you're eligible for the next payment
+- `stake-tokens` - Lock tokens to earn yield rewards
+- `claim-staking-yield` - Claim accumulated staking rewards
+- `unstake-tokens` - Withdraw staked tokens (after minimum duration)
 
 ### 🔧 For Administrators
 
@@ -29,6 +34,8 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - `set-payment-amount` - Adjust the UBI payment amount
 - `set-payment-interval` - Change the payment frequency (in blocks)
 - `set-max-recipients` - Set maximum number of recipients
+- `set-stake-yield-rate` - Configure staking reward rates
+- `set-min-stake-duration` - Set minimum staking period
 - `pause-contract` / `unpause-contract` - Emergency controls
 - `deactivate-recipient` / `reactivate-recipient` - Manage recipient status
 
@@ -36,6 +43,9 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 
 - `get-contract-info` - View contract configuration and stats
 - `get-payment-history` - Access payment records
+- `get-stake-info` - View staking details for any account
+- `calculate-yield` - Calculate pending staking rewards
+- `get-staking-stats` - View global staking statistics
 - `get-balance` - Check token balance for any account
 - `calculate-total-supply` - Estimate total tokens needed
 
@@ -67,6 +77,18 @@ Wait for the payment interval to pass, then:
 (contract-call? .universal-basic-income is-payment-due 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM)
 ```
 
+### 5️⃣ Stake Tokens for Yield
+
+```clarity
+(contract-call? .universal-basic-income stake-tokens u500000)
+```
+
+### 6️⃣ Claim Staking Rewards
+
+```clarity
+(contract-call? .universal-basic-income claim-staking-yield)
+```
+
 ## ⚙️ Configuration
 
 ### Default Settings
@@ -74,6 +96,8 @@ Wait for the payment interval to pass, then:
 - 💰 **Payment Amount**: 1,000,000 micro-tokens per payment
 - ⏰ **Payment Interval**: 2,016 blocks (~2 weeks)
 - 👥 **Max Recipients**: 10,000
+- 📈 **Staking Yield Rate**: 500 basis points (5% annual equivalent)
+- ⏳ **Min Stake Duration**: 1,008 blocks (~1 week)
 - 🎯 **Initial State**: Active and ready for registrations
 
 ### Customization
@@ -82,6 +106,7 @@ Administrators can modify:
 - Payment amounts
 - Payment intervals
 - Maximum recipient limits
+- Staking yield rates and minimum duration
 - Individual recipient status
 
 ## 🧪 Testing
@@ -96,9 +121,10 @@ clarinet test
 
 1. **Registration Flow**: Multiple users registering for UBI
 2. **Payment Distribution**: Scheduled and batch payments
-3. **Admin Functions**: Configuration changes and controls
-4. **Edge Cases**: Duplicate registrations, invalid payments
-5. **Security**: Access control and pause functionality
+3. **Staking System**: Token locking and yield generation
+4. **Admin Functions**: Configuration changes and controls
+5. **Edge Cases**: Duplicate registrations, invalid payments
+6. **Security**: Access control and pause functionality
 
 ## 📋 Contract Architecture
 
@@ -106,13 +132,16 @@ clarinet test
 
 - **Recipients Map**: Stores registration data and payment history
 - **Payment History**: Detailed records of all distributions
+- **Stakes Map**: Individual staking positions and yield tracking
 - **Configuration Variables**: Adjustable contract parameters
-- **Fungible Token**: UBI-TOKEN for payments
+- **Fungible Token**: UBI-TOKEN for payments and staking
 
 ### Key Concepts
 
 - **Block-based Scheduling**: Uses Stacks block height for timing
 - **On-demand Claims**: Recipients initiate their own payments
+- **Token Staking**: Lock tokens for yield generation with time constraints
+- **Yield Calculation**: Dynamic reward calculation based on time and amount
 - **Batch Processing**: Efficient distribution to multiple recipients
 - **Access Control**: Owner-only administrative functions
 
@@ -146,6 +175,9 @@ This contract demonstrates:
 - `u105` - Payment not due
 - `u106` - Contract paused
 - `u107` - Maximum recipients reached
+- `u108` - No stake found
+- `u109` - Insufficient stake amount
+- `u110` - Stake not mature (minimum duration not met)
 
 ## 🔗 Token Standard
 
