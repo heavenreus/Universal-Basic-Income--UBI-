@@ -14,13 +14,16 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - ⚙️ **Configurable Settings**: Adjustable payment amounts, intervals, and limits
 - 🔒 **Token Staking**: Stake UBI tokens to earn additional yield rewards
 - 💰 **Yield Generation**: Configurable staking rewards with time-locked benefits
+- 🚀 **Viral Referral System**: Invite new users and earn bonus rewards for network growth
+- 🎯 **Anti-Spam Protection**: Referral limits and validation to prevent abuse
 - 🛡️ **Security Features**: Pause functionality and access controls
 
 ## 🎯 Core Functions
 
 ### 👥 For Recipients
 
-- `register-recipient` - Register to receive UBI payments
+- `register-recipient` - Register to receive UBI payments (standard registration)
+- `register-with-referral` - Register with a referrer to earn bonus rewards for both parties
 - `claim-payment` - Claim your scheduled payment when due
 - `get-recipient-info` - Check your registration status and payment history
 - `is-payment-due` - Verify if you're eligible for the next payment
@@ -36,6 +39,8 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - `set-max-recipients` - Set maximum number of recipients
 - `set-stake-yield-rate` - Configure staking reward rates
 - `set-min-stake-duration` - Set minimum staking period
+- `set-referral-bonus` - Configure referral bonus amounts
+- `set-max-referrals` - Set maximum referrals per user
 - `pause-contract` / `unpause-contract` - Emergency controls
 - `deactivate-recipient` / `reactivate-recipient` - Manage recipient status
 
@@ -46,6 +51,10 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - `get-stake-info` - View staking details for any account
 - `calculate-yield` - Calculate pending staking rewards
 - `get-staking-stats` - View global staking statistics
+- `get-referral-info` - View referral details for any user
+- `get-referral-stats` - View referral statistics for any referrer
+- `get-referral-config` - View referral system configuration
+- `can-refer` - Check if a user can make more referrals
 - `get-balance` - Check token balance for any account
 - `calculate-total-supply` - Estimate total tokens needed
 
@@ -59,8 +68,14 @@ clarinet deploy --testnet
 
 ### 2️⃣ Register as a Recipient
 
+**Standard Registration:**
 ```clarity
 (contract-call? .universal-basic-income register-recipient)
+```
+
+**With Referral (both get bonus rewards):**
+```clarity
+(contract-call? .universal-basic-income register-with-referral 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM)
 ```
 
 ### 3️⃣ Claim Your Payment
@@ -98,6 +113,8 @@ Wait for the payment interval to pass, then:
 - 👥 **Max Recipients**: 10,000
 - 📈 **Staking Yield Rate**: 500 basis points (5% annual equivalent)
 - ⏳ **Min Stake Duration**: 1,008 blocks (~1 week)
+- 🎁 **Referral Bonus**: 100,000 micro-tokens for both referrer and referee
+- 👥 **Max Referrals**: 10 referrals per user
 - 🎯 **Initial State**: Active and ready for registrations
 
 ### Customization
@@ -107,6 +124,7 @@ Administrators can modify:
 - Payment intervals
 - Maximum recipient limits
 - Staking yield rates and minimum duration
+- Referral bonus amounts and limits
 - Individual recipient status
 
 ## 🧪 Testing
@@ -120,11 +138,12 @@ clarinet test
 ### Test Scenarios
 
 1. **Registration Flow**: Multiple users registering for UBI
-2. **Payment Distribution**: Scheduled and batch payments
-3. **Staking System**: Token locking and yield generation
-4. **Admin Functions**: Configuration changes and controls
-5. **Edge Cases**: Duplicate registrations, invalid payments
-6. **Security**: Access control and pause functionality
+2. **Referral System**: Viral growth through incentivized invitations
+3. **Payment Distribution**: Scheduled and batch payments
+4. **Staking System**: Token locking and yield generation
+5. **Admin Functions**: Configuration changes and controls
+6. **Edge Cases**: Duplicate registrations, invalid payments, referral limits
+7. **Security**: Access control and pause functionality
 
 ## 📋 Contract Architecture
 
@@ -133,13 +152,16 @@ clarinet test
 - **Recipients Map**: Stores registration data and payment history
 - **Payment History**: Detailed records of all distributions
 - **Stakes Map**: Individual staking positions and yield tracking
+- **Referrals Map**: User referral relationships and bonus tracking
+- **Referral Stats Map**: Aggregate referral statistics per user
 - **Configuration Variables**: Adjustable contract parameters
-- **Fungible Token**: UBI-TOKEN for payments and staking
+- **Fungible Token**: UBI-TOKEN for payments, staking, and referral rewards
 
 ### Key Concepts
 
 - **Block-based Scheduling**: Uses Stacks block height for timing
 - **On-demand Claims**: Recipients initiate their own payments
+- **Viral Referral System**: Growth incentives with anti-spam protection
 - **Token Staking**: Lock tokens for yield generation with time constraints
 - **Yield Calculation**: Dynamic reward calculation based on time and amount
 - **Batch Processing**: Efficient distribution to multiple recipients
@@ -178,6 +200,10 @@ This contract demonstrates:
 - `u108` - No stake found
 - `u109` - Insufficient stake amount
 - `u110` - Stake not mature (minimum duration not met)
+- `u111` - Invalid referral code
+- `u112` - Self-referral attempt
+- `u113` - Referral limit reached
+- `u114` - Referrer not active
 
 ## 🔗 Token Standard
 

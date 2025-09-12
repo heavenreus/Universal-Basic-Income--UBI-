@@ -10,6 +10,10 @@
 (define-constant err-no-stake-found (err u108))
 (define-constant err-insufficient-stake (err u109))
 (define-constant err-stake-not-mature (err u110))
+(define-constant err-invalid-referral-code (err u111))
+(define-constant err-self-referral (err u112))
+(define-constant err-referral-limit-reached (err u113))
+(define-constant err-referrer-not-active (err u114))
 
 (define-data-var contract-paused bool false)
 (define-data-var payment-amount uint u1000000)
@@ -20,6 +24,9 @@
 (define-data-var stake-yield-rate uint u500)
 (define-data-var min-stake-duration uint u1008)
 (define-data-var total-staked uint u0)
+(define-data-var referral-bonus uint u100000)
+(define-data-var max-referrals-per-user uint u10)
+(define-data-var total-referrals uint u0)
 
 (define-map recipients 
   principal 
@@ -45,6 +52,23 @@
     start-block: uint,
     last-claim: uint,
     total-yield: uint
+  })
+
+(define-map referrals
+  principal
+  {
+    referrer: principal,
+    referral-count: uint,
+    total-bonus-earned: uint,
+    referred-at: uint
+  })
+
+(define-map referral-stats
+  principal
+  {
+    total-referred: uint,
+    total-bonus-earned: uint,
+    active-referrals: uint
   })
 
 (define-data-var next-payment-id uint u1)
@@ -115,6 +139,25 @@
     min-duration: (var-get min-stake-duration)
   })
 
+(define-read-only (get-referral-info (user principal))
+  (map-get? referrals user))
+
+(define-read-only (get-referral-stats (referrer principal))
+  (map-get? referral-stats referrer))
+
+(define-read-only (get-referral-config)
+  {
+    referral-bonus: (var-get referral-bonus),
+    max-referrals: (var-get max-referrals-per-user),
+    total-referrals: (var-get total-referrals)
+  })
+
+(define-read-only (can-refer (referrer principal))
+  (match (map-get? referral-stats referrer)
+    stats
+    (< (get total-referred stats) (var-get max-referrals-per-user))
+    true))
+
 (define-public (register-recipient)
   (let ((sender tx-sender)
         (current-recipients (var-get total-recipients))
@@ -132,6 +175,68 @@
     
     (var-set total-recipients (+ current-recipients u1))
     (ok true)))
+
+(define-public (register-with-referral (referrer principal))
+  (let ((sender tx-sender)
+        (current-recipients (var-get total-recipients))
+        (max-allowed (var-get max-recipients))
+        (bonus-amount (var-get referral-bonus))
+        (current-block stacks-block-height)
+        (total-refs (var-get total-referrals)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (is-none (map-get? recipients sender)) err-already-registered)
+    (asserts! (< current-recipients max-allowed) err-max-recipients-reached)
+    (asserts! (not (is-eq sender referrer)) err-self-referral)
+    
+    (match (map-get? recipients referrer)
+      referrer-data
+      (let ((is-active (get active referrer-data)))
+        (asserts! is-active err-referrer-not-active)
+        (asserts! (can-refer referrer) err-referral-limit-reached)
+        
+        (map-set recipients sender {
+          registered-at: current-block,
+          last-payment: u0,
+          total-received: u0,
+          active: true
+        })
+        
+        (map-set referrals sender {
+          referrer: referrer,
+          referral-count: u0,
+          total-bonus-earned: u0,
+          referred-at: current-block
+        })
+        
+        (match (map-get? referral-stats referrer)
+          existing-stats
+          (map-set referral-stats referrer {
+            total-referred: (+ (get total-referred existing-stats) u1),
+            total-bonus-earned: (get total-bonus-earned existing-stats),
+            active-referrals: (+ (get active-referrals existing-stats) u1)
+          })
+          (map-set referral-stats referrer {
+            total-referred: u1,
+            total-bonus-earned: u0,
+            active-referrals: u1
+          }))
+        
+        (try! (ft-mint? ubi-token bonus-amount referrer))
+        (try! (ft-mint? ubi-token bonus-amount sender))
+        
+        (match (map-get? referral-stats referrer)
+          stats
+          (map-set referral-stats referrer {
+            total-referred: (get total-referred stats),
+            total-bonus-earned: (+ (get total-bonus-earned stats) bonus-amount),
+            active-referrals: (get active-referrals stats)
+          })
+          true)
+        
+        (var-set total-recipients (+ current-recipients u1))
+        (var-set total-referrals (+ total-refs u1))
+        (ok true))
+      err-invalid-referral-code)))
 
 (define-public (claim-payment)
   (let ((sender tx-sender)
@@ -395,6 +500,20 @@
     (asserts! (is-eq tx-sender contract-owner) err-owner-only)
     (asserts! (> new-duration u0) err-invalid-amount)
     (var-set min-stake-duration new-duration)
+    (ok true)))
+
+(define-public (set-referral-bonus (new-bonus uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> new-bonus u0) err-invalid-amount)
+    (var-set referral-bonus new-bonus)
+    (ok true)))
+
+(define-public (set-max-referrals (new-max uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (asserts! (> new-max u0) err-invalid-amount)
+    (var-set max-referrals-per-user new-max)
     (ok true)))
 
 (define-public (transfer (amount uint) (sender principal) (recipient principal) (memo (optional (buff 34))))
