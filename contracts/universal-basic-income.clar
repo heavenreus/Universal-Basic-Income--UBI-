@@ -14,6 +14,10 @@
 (define-constant err-self-referral (err u112))
 (define-constant err-referral-limit-reached (err u113))
 (define-constant err-referrer-not-active (err u114))
+(define-constant err-goal-not-found (err u115))
+(define-constant err-goal-locked (err u116))
+(define-constant err-goal-already-exists (err u117))
+(define-constant err-invalid-goal-id (err u118))
 
 (define-data-var contract-paused bool false)
 (define-data-var payment-amount uint u1000000)
@@ -27,6 +31,8 @@
 (define-data-var referral-bonus uint u100000)
 (define-data-var max-referrals-per-user uint u10)
 (define-data-var total-referrals uint u0)
+(define-data-var next-goal-id uint u1)
+(define-data-var total-savings-locked uint u0)
 
 (define-map recipients 
   principal 
@@ -70,6 +76,21 @@
     total-bonus-earned: uint,
     active-referrals: uint
   })
+
+(define-map savings-goals
+  {owner: principal, goal-id: uint}
+  {
+    target-amount: uint,
+    current-amount: uint,
+    unlock-block: uint,
+    created-at: uint,
+    completed: bool,
+    name: (string-ascii 50)
+  })
+
+(define-map user-goal-count
+  principal
+  uint)
 
 (define-data-var next-payment-id uint u1)
 
@@ -157,6 +178,34 @@
     stats
     (< (get total-referred stats) (var-get max-referrals-per-user))
     true))
+
+(define-read-only (get-savings-goal (owner principal) (goal-id uint))
+  (map-get? savings-goals {owner: owner, goal-id: goal-id}))
+
+(define-read-only (get-user-goal-count (user principal))
+  (default-to u0 (map-get? user-goal-count user)))
+
+(define-read-only (is-goal-unlocked (owner principal) (goal-id uint))
+  (match (map-get? savings-goals {owner: owner, goal-id: goal-id})
+    goal-data
+    (>= stacks-block-height (get unlock-block goal-data))
+    false))
+
+(define-read-only (get-goal-progress (owner principal) (goal-id uint))
+  (match (map-get? savings-goals {owner: owner, goal-id: goal-id})
+    goal-data
+    (let ((current (get current-amount goal-data))
+          (target (get target-amount goal-data)))
+      (if (> target u0)
+        (/ (* current u10000) target)
+        u0))
+    u0))
+
+(define-read-only (get-savings-stats)
+  {
+    total-locked: (var-get total-savings-locked),
+    next-goal-id: (var-get next-goal-id)
+  })
 
 (define-public (register-recipient)
   (let ((sender tx-sender)
@@ -515,6 +564,108 @@
     (asserts! (> new-max u0) err-invalid-amount)
     (var-set max-referrals-per-user new-max)
     (ok true)))
+
+(define-public (create-savings-goal (target-amount uint) (unlock-duration uint) (goal-name (string-ascii 50)))
+  (let ((sender tx-sender)
+        (current-block stacks-block-height)
+        (user-goals (get-user-goal-count sender))
+        (goal-id (+ user-goals u1))
+        (current-total-locked (var-get total-savings-locked)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (> target-amount u0) err-invalid-amount)
+    (asserts! (is-some (map-get? recipients sender)) err-not-registered)
+    
+    (map-set savings-goals {owner: sender, goal-id: goal-id} {
+      target-amount: target-amount,
+      current-amount: u0,
+      unlock-block: (+ current-block unlock-duration),
+      created-at: current-block,
+      completed: false,
+      name: goal-name
+    })
+    
+    (map-set user-goal-count sender goal-id)
+    (ok goal-id)))
+
+(define-public (deposit-to-goal (goal-id uint) (amount uint))
+  (let ((sender tx-sender)
+        (current-balance (ft-get-balance ubi-token sender))
+        (current-total-locked (var-get total-savings-locked)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (> amount u0) err-invalid-amount)
+    (asserts! (>= current-balance amount) err-insufficient-funds)
+    
+    (match (map-get? savings-goals {owner: sender, goal-id: goal-id})
+      goal-data
+      (let ((new-amount (+ (get current-amount goal-data) amount))
+            (target (get target-amount goal-data))
+            (is-completed (>= new-amount target)))
+        (try! (ft-burn? ubi-token amount sender))
+        
+        (map-set savings-goals {owner: sender, goal-id: goal-id} {
+          target-amount: (get target-amount goal-data),
+          current-amount: new-amount,
+          unlock-block: (get unlock-block goal-data),
+          created-at: (get created-at goal-data),
+          completed: is-completed,
+          name: (get name goal-data)
+        })
+        
+        (var-set total-savings-locked (+ current-total-locked amount))
+        (ok new-amount))
+      err-goal-not-found)))
+
+(define-public (withdraw-from-goal (goal-id uint) (amount uint))
+  (let ((sender tx-sender)
+        (current-block stacks-block-height)
+        (current-total-locked (var-get total-savings-locked)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    (asserts! (> amount u0) err-invalid-amount)
+    
+    (match (map-get? savings-goals {owner: sender, goal-id: goal-id})
+      goal-data
+      (let ((current-amount (get current-amount goal-data))
+            (unlock-block (get unlock-block goal-data)))
+        (asserts! (>= current-amount amount) err-insufficient-funds)
+        (asserts! (>= current-block unlock-block) err-goal-locked)
+        
+        (try! (ft-mint? ubi-token amount sender))
+        
+        (if (is-eq current-amount amount)
+          (map-delete savings-goals {owner: sender, goal-id: goal-id})
+          (map-set savings-goals {owner: sender, goal-id: goal-id} {
+            target-amount: (get target-amount goal-data),
+            current-amount: (- current-amount amount),
+            unlock-block: unlock-block,
+            created-at: (get created-at goal-data),
+            completed: (get completed goal-data),
+            name: (get name goal-data)
+          }))
+        
+        (var-set total-savings-locked (- current-total-locked amount))
+        (ok amount))
+      err-goal-not-found)))
+
+(define-public (delete-goal (goal-id uint))
+  (let ((sender tx-sender)
+        (current-total-locked (var-get total-savings-locked)))
+    (asserts! (not (var-get contract-paused)) err-contract-paused)
+    
+    (match (map-get? savings-goals {owner: sender, goal-id: goal-id})
+      goal-data
+      (let ((current-amount (get current-amount goal-data))
+            (unlock-block (get unlock-block goal-data))
+            (current-block stacks-block-height))
+        (asserts! (>= current-block unlock-block) err-goal-locked)
+        
+        (if (> current-amount u0)
+          (try! (ft-mint? ubi-token current-amount sender))
+          true)
+        
+        (map-delete savings-goals {owner: sender, goal-id: goal-id})
+        (var-set total-savings-locked (- current-total-locked current-amount))
+        (ok true))
+      err-goal-not-found)))
 
 (define-public (transfer (amount uint) (sender principal) (recipient principal) (memo (optional (buff 34))))
   (begin

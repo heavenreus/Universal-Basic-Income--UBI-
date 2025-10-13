@@ -16,6 +16,8 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - 💰 **Yield Generation**: Configurable staking rewards with time-locked benefits
 - 🚀 **Viral Referral System**: Invite new users and earn bonus rewards for network growth
 - 🎯 **Anti-Spam Protection**: Referral limits and validation to prevent abuse
+- 🎯 **Personal Savings Goals**: Create lockbox savings for financial objectives with time locks
+- 📈 **Goal Tracking**: Monitor progress toward savings milestones with real-time updates
 - 🛡️ **Security Features**: Pause functionality and access controls
 
 ## 🎯 Core Functions
@@ -30,6 +32,10 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - `stake-tokens` - Lock tokens to earn yield rewards
 - `claim-staking-yield` - Claim accumulated staking rewards
 - `unstake-tokens` - Withdraw staked tokens (after minimum duration)
+- `create-savings-goal` - Set up a savings goal with target amount and time lock
+- `deposit-to-goal` - Add funds to an existing savings goal
+- `withdraw-from-goal` - Withdraw from goal (after unlock period)
+- `delete-goal` - Remove a goal and withdraw remaining funds
 
 ### 🔧 For Administrators
 
@@ -55,6 +61,11 @@ A decentralized Universal Basic Income system built on Stacks blockchain using C
 - `get-referral-stats` - View referral statistics for any referrer
 - `get-referral-config` - View referral system configuration
 - `can-refer` - Check if a user can make more referrals
+- `get-savings-goal` - View specific savings goal details
+- `get-user-goal-count` - Check how many goals a user has created
+- `is-goal-unlocked` - Verify if a goal's time lock has expired
+- `get-goal-progress` - Calculate completion percentage for a goal
+- `get-savings-stats` - View total locked savings across all users
 - `get-balance` - Check token balance for any account
 - `calculate-total-supply` - Estimate total tokens needed
 
@@ -104,6 +115,18 @@ Wait for the payment interval to pass, then:
 (contract-call? .universal-basic-income claim-staking-yield)
 ```
 
+### 7️⃣ Create a Savings Goal
+
+```clarity
+(contract-call? .universal-basic-income create-savings-goal u5000000 u1008 "Emergency Fund")
+```
+
+### 8️⃣ Deposit to Your Goal
+
+```clarity
+(contract-call? .universal-basic-income deposit-to-goal u1 u500000)
+```
+
 ## ⚙️ Configuration
 
 ### Default Settings
@@ -141,9 +164,10 @@ clarinet test
 2. **Referral System**: Viral growth through incentivized invitations
 3. **Payment Distribution**: Scheduled and batch payments
 4. **Staking System**: Token locking and yield generation
-5. **Admin Functions**: Configuration changes and controls
-6. **Edge Cases**: Duplicate registrations, invalid payments, referral limits
-7. **Security**: Access control and pause functionality
+5. **Savings Goals**: Personal financial planning and goal tracking
+6. **Admin Functions**: Configuration changes and controls
+7. **Edge Cases**: Duplicate registrations, invalid payments, referral limits, locked goals
+8. **Security**: Access control and pause functionality
 
 ## 📋 Contract Architecture
 
@@ -154,8 +178,10 @@ clarinet test
 - **Stakes Map**: Individual staking positions and yield tracking
 - **Referrals Map**: User referral relationships and bonus tracking
 - **Referral Stats Map**: Aggregate referral statistics per user
+- **Savings Goals Map**: Personal savings goals with time locks and targets
+- **User Goal Count Map**: Track number of goals per user
 - **Configuration Variables**: Adjustable contract parameters
-- **Fungible Token**: UBI-TOKEN for payments, staking, and referral rewards
+- **Fungible Token**: UBI-TOKEN for payments, staking, referrals, and savings
 
 ### Key Concepts
 
@@ -164,6 +190,8 @@ clarinet test
 - **Viral Referral System**: Growth incentives with anti-spam protection
 - **Token Staking**: Lock tokens for yield generation with time constraints
 - **Yield Calculation**: Dynamic reward calculation based on time and amount
+- **Savings Goals**: Personal financial planning with commitment devices
+- **Goal Tracking**: Real-time progress monitoring and completion detection
 - **Batch Processing**: Efficient distribution to multiple recipients
 - **Access Control**: Owner-only administrative functions
 
@@ -204,6 +232,10 @@ This contract demonstrates:
 - `u112` - Self-referral attempt
 - `u113` - Referral limit reached
 - `u114` - Referrer not active
+- `u115` - Goal not found
+- `u116` - Goal locked (time lock not expired)
+- `u117` - Goal already exists
+- `u118` - Invalid goal ID
 
 ## 🔗 Token Standard
 
