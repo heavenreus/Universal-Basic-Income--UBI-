@@ -671,3 +671,57 @@
   (begin
     (asserts! (is-eq tx-sender sender) err-owner-only)
     (ft-transfer? ubi-token amount sender recipient)))
+
+(define-constant err-not-operator (err u119))
+
+(define-map operators
+  principal
+  bool)
+
+(define-read-only (is-operator (who principal))
+  (default-to false (map-get? operators who)))
+
+(define-public (grant-operator (who principal))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (map-set operators who true)
+    (ok true)))
+
+(define-public (revoke-operator (who principal))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (map-delete operators who)
+    (ok true)))
+
+(define-public (op-pause-contract)
+  (begin
+    (asserts! (or (is-eq tx-sender contract-owner) (is-operator tx-sender)) err-not-operator)
+    (var-set contract-paused true)
+    (ok true)))
+
+(define-public (op-unpause-contract)
+  (begin
+    (asserts! (or (is-eq tx-sender contract-owner) (is-operator tx-sender)) err-not-operator)
+    (var-set contract-paused false)
+    (ok true)))
+
+(define-public (op-set-payment-amount (new-amount uint))
+  (begin
+    (asserts! (or (is-eq tx-sender contract-owner) (is-operator tx-sender)) err-not-operator)
+    (asserts! (> new-amount u0) err-invalid-amount)
+    (var-set payment-amount new-amount)
+    (ok true)))
+
+(define-public (op-set-payment-interval (new-interval uint))
+  (begin
+    (asserts! (or (is-eq tx-sender contract-owner) (is-operator tx-sender)) err-not-operator)
+    (asserts! (> new-interval u0) err-invalid-amount)
+    (var-set payment-interval new-interval)
+    (ok true)))
+
+(define-public (op-set-max-recipients (new-max uint))
+  (begin
+    (asserts! (or (is-eq tx-sender contract-owner) (is-operator tx-sender)) err-not-operator)
+    (asserts! (> new-max u0) err-invalid-amount)
+    (var-set max-recipients new-max)
+    (ok true)))
