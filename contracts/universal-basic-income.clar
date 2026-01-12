@@ -725,3 +725,42 @@
     (asserts! (> new-max u0) err-invalid-amount)
     (var-set max-recipients new-max)
     (ok true)))
+
+(define-read-only (get-user-dashboard (user principal))
+  (let (
+    (recipient-data (map-get? recipients user))
+    (stake-data (map-get? stakes user))
+    (ref-stats (map-get? referral-stats user))
+    (goal-count (get-user-goal-count user))
+    (balance (ft-get-balance ubi-token user))
+    (is-due (is-payment-due user))
+    (next-block (get-next-payment-block user))
+  )
+  (match recipient-data
+    data
+    {
+      registered: true,
+      active: (get active data),
+      last-payment: (get last-payment data),
+      total-received: (get total-received data),
+      is-due: is-due,
+      next-block: next-block,
+      balance: balance,
+      stake: stake-data,
+      yield-preview: (calculate-yield user),
+      referrals: ref-stats,
+      goals: goal-count
+    }
+    {
+      registered: false,
+      active: false,
+      last-payment: u0,
+      total-received: u0,
+      is-due: false,
+      next-block: none,
+      balance: balance,
+      stake: stake-data,
+      yield-preview: (calculate-yield user),
+      referrals: ref-stats,
+      goals: goal-count
+    })))
